@@ -8,45 +8,59 @@ import yt_dlp
 APP_VERSION = "0.3.0"
 
 
-def check_app_update(root):
-    """Offer a GitHub Release update and safely replace a frozen Windows EXE."""
+def check_app_update(root, manual=False):
+    """Check the latest GitHub release; show a result for manual checks."""
     if not getattr(sys, "frozen", False):
+        if manual:
+            messagebox.showinfo("Updates", "Update checking is available in the Windows EXE.")
         return
     try:
         import requests
         api = "https://api.github.com/repos/vinajake/TikTokDownloader/releases/latest"
-        response = requests.get(api, timeout=8, headers={"Accept":"application/vnd.github+json"})
-        if response.status_code == 404:
-            return  # No published release yet.
+        response = requests.get(api, timeout=12, headers={"Accept": "application/vnd.github+json"})
         response.raise_for_status()
         release = response.json()
         latest = (release.get("tag_name") or "").lstrip("v")
+
         def version_tuple(value):
-            nums = re.findall(r"\d+", value)
+            nums = re.findall(r"\\d+", value)
             return tuple(int(x) for x in nums[:3]) if nums else (0,)
-        if not latest or version_tuple(latest) <= version_tuple(APP_VERSION):
+
+        if not latest:
+            raise RuntimeError("GitHub did not return a release version.")
+        if version_tuple(latest) <= version_tuple(APP_VERSION):
+            if manual:
+                messagebox.showinfo("You're up to date",
+                    f"You are using TikTok Downloader {APP_VERSION}. The latest release is {latest}.")
             return
+
         asset = next((a for a in release.get("assets", []) if a.get("name") == "TikTokDownloader.exe"), None)
         if not asset:
+            message = f"Version {latest} is published, but its Windows EXE is not attached yet."
+            if manual:
+                messagebox.showwarning("Update not ready", message)
             return
         if not messagebox.askyesno("Application update",
             f"TikTok Downloader {latest} is available. You have {APP_VERSION}. Download and install it now?"):
             return
+
         current_exe = Path(sys.executable).resolve()
         if not current_exe.is_file():
             messagebox.showerror("Update unavailable", "Could not locate the running application file.")
             return
         temp_dir = Path(os.environ.get("TEMP", str(Path.home())))
         new_exe = temp_dir / "TikTokDownloader_new.exe"
-        with requests.get(asset["browser_download_url"], stream=True, timeout=60) as download:
+        with requests.get(asset["browser_download_url"], stream=True, timeout=90) as download:
             download.raise_for_status()
             with new_exe.open("wb") as out:
                 for chunk in download.iter_content(1024 * 1024):
-                    if chunk: out.write(chunk)
+                    if chunk:
+                        out.write(chunk)
         if new_exe.stat().st_size < 1_000_000:
             new_exe.unlink(missing_ok=True)
-            messagebox.showerror("Update failed", "The downloaded installer file looks incomplete.")
+            messagebox.showerror("Update failed", "The downloaded application looks incomplete.")
             return
+
         bat = temp_dir / "tiktok_downloader_update.bat"
         script = (
             "@echo off\r\n"
@@ -57,12 +71,18 @@ def check_app_update(root):
             f'del "{bat}"\r\n'
         )
         bat.write_text(script, encoding="utf-8")
-        subprocess.Popen(["cmd.exe", "/c", str(bat)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        subprocess.Popen(["cmd.exe", "/c", str(bat)],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         root.destroy()
     except Exception as exc:
-        # Do not block normal use if the network or release service is unavailable.
-        try: root.after(0, lambda: messagebox.showwarning("Update check", f"Could not check/install an application update: {exc}"))
-        except Exception: pass
+        if manual:
+            messagebox.showerror("Update check failed", f"Could not check GitHub: {exc}")
+        else:
+            try:
+                root.after(0, lambda err=str(exc): messagebox.showwarning(
+                    "Update check", f"Could not check/install an application update: {err}"))
+            except Exception:
+                pass
 
 
 def update_engine():
@@ -134,7 +154,7 @@ class App:
     if not getattr(sys, "frozen", False):
       messagebox.showinfo("Updates", "Update checks are available in the installed Windows EXE.")
       return
-    threading.Thread(target=check_app_update,args=(self.root,),daemon=True).start()
+    check_app_update(self.root, manual=True)
  def browse(self):
     p=filedialog.askdirectory()
     if p:self.folder.set(p)
