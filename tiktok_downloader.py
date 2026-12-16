@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import yt_dlp
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 
 
 def check_app_update(root):
@@ -111,6 +111,7 @@ class App:
     modes=ttk.Frame(f); modes.pack(fill="x")
     for label,val in [("Single video","single"),("Playlist / collection","playlist"),("Full profile","profile"),("Batch URLs","batch")]:
       ttk.Radiobutton(modes,text=label,value=val,variable=self.mode).pack(side="left",padx=5)
+    ttk.Button(modes,text="Check for Updates",command=self.manual_update).pack(side="right",padx=5)
     ttk.Label(f,text="Paste TikTok URL(s), one per line:").pack(anchor="w",pady=(12,2))
     self.urls=tk.Text(f,height=6); self.urls.pack(fill="x")
     row=ttk.Frame(f); row.pack(fill="x",pady=10)
@@ -129,6 +130,11 @@ class App:
     root.after(150,self.poll)
     threading.Thread(target=update_engine,daemon=True).start()
     threading.Thread(target=check_app_update,args=(root,),daemon=True).start()
+ def manual_update(self):
+    if not getattr(sys, "frozen", False):
+      messagebox.showinfo("Updates", "Update checks are available in the installed Windows EXE.")
+      return
+    threading.Thread(target=check_app_update,args=(self.root,),daemon=True).start()
  def browse(self):
     p=filedialog.askdirectory()
     if p:self.folder.set(p)
