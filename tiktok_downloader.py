@@ -7,6 +7,64 @@ import yt_dlp
 
 APP_VERSION = "0.2.0"
 
+
+def check_app_update(root):
+    """Offer a GitHub Release update and safely replace a frozen Windows EXE."""
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        import requests
+        api = "https://api.github.com/repos/vinajake/TikTokDownloader/releases/latest"
+        response = requests.get(api, timeout=8, headers={"Accept":"application/vnd.github+json"})
+        if response.status_code == 404:
+            return  # No published release yet.
+        response.raise_for_status()
+        release = response.json()
+        latest = (release.get("tag_name") or "").lstrip("v")
+        def version_tuple(value):
+            nums = re.findall(r"\d+", value)
+            return tuple(int(x) for x in nums[:3]) if nums else (0,)
+        if not latest or version_tuple(latest) <= version_tuple(APP_VERSION):
+            return
+        asset = next((a for a in release.get("assets", []) if a.get("name") == "TikTokDownloader.exe"), None)
+        if not asset:
+            return
+        if not messagebox.askyesno("Application update",
+            f"TikTok Downloader {latest} is available. You have {APP_VERSION}. Download and install it now?"):
+            return
+        current_exe = Path(sys.executable).resolve()
+        if not current_exe.is_file():
+            messagebox.showerror("Update unavailable", "Could not locate the running application file.")
+            return
+        temp_dir = Path(os.environ.get("TEMP", str(Path.home())))
+        new_exe = temp_dir / "TikTokDownloader_new.exe"
+        with requests.get(asset["browser_download_url"], stream=True, timeout=60) as download:
+            download.raise_for_status()
+            with new_exe.open("wb") as out:
+                for chunk in download.iter_content(1024 * 1024):
+                    if chunk: out.write(chunk)
+        if new_exe.stat().st_size < 1_000_000:
+            new_exe.unlink(missing_ok=True)
+            messagebox.showerror("Update failed", "The downloaded installer file looks incomplete.")
+            return
+        bat = temp_dir / "tiktok_downloader_update.bat"
+        script = (
+            "@echo off\r\n"
+            "timeout /t 2 /nobreak >nul\r\n"
+            f'copy /Y "{new_exe}" "{current_exe}" >nul\r\n'
+            'if errorlevel 1 (del "' + str(new_exe) + '" & exit /b 1)\r\n'
+            f'start "" "{current_exe}"\r\n'
+            f'del "{bat}"\r\n'
+        )
+        bat.write_text(script, encoding="utf-8")
+        subprocess.Popen(["cmd.exe", "/c", str(bat)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        root.destroy()
+    except Exception as exc:
+        # Do not block normal use if the network or release service is unavailable.
+        try: root.after(0, lambda: messagebox.showwarning("Update check", f"Could not check/install an application update: {exc}"))
+        except Exception: pass
+
+
 def update_engine():
     try:
         import requests
@@ -70,6 +128,7 @@ class App:
     ttk.Label(f,text="Use only for content you own or have permission to save. Private access controls are not bypassed.",foreground="#8a4b08").pack(anchor="w")
     root.after(150,self.poll)
     threading.Thread(target=update_engine,daemon=True).start()
+    threading.Thread(target=check_app_update,args=(root,),daemon=True).start()
  def browse(self):
     p=filedialog.askdirectory()
     if p:self.folder.set(p)
